@@ -1,24 +1,3 @@
-/*
- * subscriber_tcp.c — Suscriptor de eventos deportivos (versión TCP)
- * =================================================================
- * El suscriptor es un aficionado que quiere recibir actualizaciones
- * en tiempo real de uno o varios partidos.
- *
- * Flujo de trabajo:
- *   1. Conectar al broker mediante TCP.
- *   2. Registrarse enviando "SUB|tema1,tema2\n".
- *   3. Esperar y mostrar los mensajes que lleguen del broker.
- *
- * Por qué TCP garantiza la experiencia:
- *   recv() no retorna hasta que haya datos disponibles. TCP retransmite
- *   paquetes perdidos, por lo que nunca se pierden actualizaciones.
- *   Los mensajes llegan siempre en el mismo orden que fueron enviados.
- *
- * Compilar: gcc -o subscriber_tcp subscriber_tcp.c
- * Ejecutar: ./subscriber_tcp 127.0.0.1 "Colombia vs Brasil"
- *           ./subscriber_tcp 127.0.0.1 "Colombia vs Brasil" "Argentina vs Peru"
- */
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,9 +7,10 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
-#define TCP_PORT    8080
-#define BUFFER_SIZE 1024
+#define PUERTO_TCP  8080
+#define TAM_BUFFER  1024
 
+// Se conecta al broker TCP, se suscribe a uno o más temas y muestra los mensajes recibidos
 int main(int argc, char *argv[]) {
     if (argc < 3) {
         fprintf(stderr, "Uso: %s <ip_broker> <tema1> [tema2] ...\n", argv[0]);
@@ -38,41 +18,35 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
 
-    const char *broker_ip = argv[1];
+    const char *ip_broker = argv[1];
 
-    /* ① Crear socket TCP */
-    int sock_fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock_fd < 0) { perror("socket"); return EXIT_FAILURE; }
+    int fd_socket = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd_socket < 0) { perror("socket"); return EXIT_FAILURE; }
 
-    /* ② Configurar dirección del broker */
-    struct sockaddr_in broker_addr;
-    memset(&broker_addr, 0, sizeof(broker_addr));
-    broker_addr.sin_family = AF_INET;
-    broker_addr.sin_port   = htons(TCP_PORT);
-    if (inet_pton(AF_INET, broker_ip, &broker_addr.sin_addr) <= 0) {
-        fprintf(stderr, "IP inválida: %s\n", broker_ip);
+    struct sockaddr_in dir_broker;
+    memset(&dir_broker, 0, sizeof(dir_broker));
+    dir_broker.sin_family = AF_INET;
+    dir_broker.sin_port   = htons(PUERTO_TCP);
+    if (inet_pton(AF_INET, ip_broker, &dir_broker.sin_addr) <= 0) {
+        fprintf(stderr, "IP inválida: %s\n", ip_broker);
         return EXIT_FAILURE;
     }
 
-    /* ③ Conectar al broker (handshake TCP) */
-    if (connect(sock_fd, (struct sockaddr *)&broker_addr, sizeof(broker_addr)) < 0) {
+    if (connect(fd_socket, (struct sockaddr *)&dir_broker, sizeof(dir_broker)) < 0) {
         perror("connect");
         return EXIT_FAILURE;
     }
-    printf("[SUBSCRIBER TCP] Conectado al broker %s:%d\n", broker_ip, TCP_PORT);
+    printf("[SUBSCRIBER TCP] Conectado al broker %s:%d\n", ip_broker, PUERTO_TCP);
 
-    /* ④ Construir y enviar mensaje de suscripción
-     *   Formato: "SUB|tema1,tema2,tema3\n"
-     */
-    char reg_msg[BUFFER_SIZE] = "SUB|";
+    char msg_registro[TAM_BUFFER] = "SUB|";
     for (int i = 2; i < argc; i++) {
-        strncat(reg_msg, argv[i], sizeof(reg_msg) - strlen(reg_msg) - 2);
+        strncat(msg_registro, argv[i], sizeof(msg_registro) - strlen(msg_registro) - 2);
         if (i < argc - 1)
-            strncat(reg_msg, ",", sizeof(reg_msg) - strlen(reg_msg) - 1);
+            strncat(msg_registro, ",", sizeof(msg_registro) - strlen(msg_registro) - 1);
     }
-    strncat(reg_msg, "\n", sizeof(reg_msg) - strlen(reg_msg) - 1);
+    strncat(msg_registro, "\n", sizeof(msg_registro) - strlen(msg_registro) - 1);
 
-    if (send(sock_fd, reg_msg, strlen(reg_msg), 0) < 0) {
+    if (send(fd_socket, msg_registro, strlen(msg_registro), 0) < 0) {
         perror("send suscripción");
         return EXIT_FAILURE;
     }
@@ -83,43 +57,31 @@ int main(int argc, char *argv[]) {
     printf("[SUBSCRIBER TCP] Esperando actualizaciones...\n");
     printf("─────────────────────────────────────────────\n");
 
-    /* ⑤ Recibir mensajes indefinidamente
-     *
-     *   NOTA sobre TCP y "message boundaries" (delimitación de mensajes):
-     *   TCP es un protocolo de flujo de bytes (stream), no de mensajes.
-     *   Esto significa que un recv() puede devolver datos de uno o varios
-     *   mensajes juntos (si llegaron en el mismo segmento TCP) o solo parte
-     *   de un mensaje. En este laboratorio, como los mensajes son cortos y
-     *   enviados con sleep() entre ellos, en la práctica cada recv() trae
-     *   un mensaje completo. En un sistema real, se necesitaría un parser
-     *   que maneje este caso (por ejemplo, delimitar con longitud prefijada).
-     */
-    char buffer[BUFFER_SIZE];
-    int  msg_count = 0;
-    int  bytes_read;
+    char buffer[TAM_BUFFER];
+    int  contador_msgs = 0;
+    int  bytes_leidos;
 
-    while ((bytes_read = recv(sock_fd, buffer, sizeof(buffer) - 1, 0)) > 0) {
-        buffer[bytes_read] = '\0';
+    while ((bytes_leidos = recv(fd_socket, buffer, sizeof(buffer) - 1, 0)) > 0) {
+        buffer[bytes_leidos] = '\0';
 
-        /* Obtener marca de tiempo actual */
-        time_t now = time(NULL);
-        struct tm *t = localtime(&now);
-        char timestamp[20];
-        strftime(timestamp, sizeof(timestamp), "%H:%M:%S", t);
+        time_t ahora = time(NULL);
+        struct tm *t = localtime(&ahora);
+        char marca_tiempo[20];
+        strftime(marca_tiempo, sizeof(marca_tiempo), "%H:%M:%S", t);
 
-        msg_count++;
-        printf("[%s] MSG#%02d → %s", timestamp, msg_count, buffer);
+        contador_msgs++;
+        printf("[%s] MSG#%02d → %s", marca_tiempo, contador_msgs, buffer);
         fflush(stdout);
     }
 
-    if (bytes_read == 0) {
+    if (bytes_leidos == 0) {
         printf("─────────────────────────────────────────────\n");
         printf("[SUBSCRIBER TCP] El broker cerró la conexión.\n");
     } else {
         perror("recv");
     }
 
-    printf("[SUBSCRIBER TCP] Total mensajes recibidos: %d\n", msg_count);
-    close(sock_fd);
+    printf("[SUBSCRIBER TCP] Total mensajes recibidos: %d\n", contador_msgs);
+    close(fd_socket);
     return 0;
 }
