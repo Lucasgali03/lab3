@@ -1,24 +1,3 @@
-/*
- * publisher_tcp.c — Publicador de eventos deportivos (versión TCP)
- * ================================================================
- * El publicador representa a un periodista deportivo que cubre un partido
- * y envía actualizaciones al broker en tiempo real.
- *
- * Flujo de trabajo:
- *   1. Conectar al broker mediante TCP (handshake de 3 vías).
- *   2. Registrarse enviando "PUB\n".
- *   3. Enviar mensajes con formato "MSG|tema|contenido\n".
- *   4. TCP garantiza que cada mensaje llegue completo y en orden.
- *
- * Por qué TCP aquí:
- *   Cada send() espera confirmación (ACK) del receptor. Si la red pierde
- *   un paquete, TCP lo retransmite automáticamente. El publicador no se
- *   preocupa por la confiabilidad: TCP lo maneja por él.
- *
- * Compilar: gcc -o publisher_tcp publisher_tcp.c
- * Ejecutar: ./publisher_tcp 127.0.0.1 "Colombia vs Brasil"
- */
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,9 +6,10 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
-#define TCP_PORT    8080
-#define BUFFER_SIZE 1024
+#define PUERTO_TCP  8080
+#define TAM_BUFFER  1024
 
+// Conecta al broker TCP, se registra como publicador y envía eventos de un partido
 int main(int argc, char *argv[]) {
     if (argc < 3) {
         fprintf(stderr, "Uso: %s <ip_broker> <tema_partido>\n", argv[0]);
@@ -37,50 +17,31 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
 
-    const char *broker_ip = argv[1];
-    const char *topic     = argv[2];
+    const char *ip_broker = argv[1];
+    const char *tema      = argv[2];
 
-    /* ① Crear socket TCP */
-    int sock_fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock_fd < 0) { perror("socket"); return EXIT_FAILURE; }
+    int fd_socket = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd_socket < 0) { perror("socket"); return EXIT_FAILURE; }
 
-    /* ② Configurar dirección del broker */
-    struct sockaddr_in broker_addr;
-    memset(&broker_addr, 0, sizeof(broker_addr));
-    broker_addr.sin_family = AF_INET;
-    broker_addr.sin_port   = htons(TCP_PORT);
-    /*
-     * inet_pton: convierte la cadena "127.0.0.1" al formato binario
-     * de 32 bits que usa la red.
-     */
-    if (inet_pton(AF_INET, broker_ip, &broker_addr.sin_addr) <= 0) {
-        fprintf(stderr, "Dirección IP inválida: %s\n", broker_ip);
+    struct sockaddr_in dir_broker;
+    memset(&dir_broker, 0, sizeof(dir_broker));
+    dir_broker.sin_family = AF_INET;
+    dir_broker.sin_port   = htons(PUERTO_TCP);
+    if (inet_pton(AF_INET, ip_broker, &dir_broker.sin_addr) <= 0) {
+        fprintf(stderr, "Dirección IP inválida: %s\n", ip_broker);
         return EXIT_FAILURE;
     }
 
-    /* ③ Conectar al broker
-     *   Aquí TCP realiza el handshake de 3 vías:
-     *     Cliente → SYN     → Broker
-     *     Cliente ← SYN-ACK ← Broker
-     *     Cliente → ACK     → Broker
-     *   Visible en Wireshark como los primeros 3 paquetes.
-     */
-    if (connect(sock_fd, (struct sockaddr *)&broker_addr, sizeof(broker_addr)) < 0) {
+    if (connect(fd_socket, (struct sockaddr *)&dir_broker, sizeof(dir_broker)) < 0) {
         perror("connect");
         return EXIT_FAILURE;
     }
-    printf("[PUBLISHER TCP] Conectado al broker %s:%d\n", broker_ip, TCP_PORT);
+    printf("[PUBLISHER TCP] Conectado al broker %s:%d\n", ip_broker, PUERTO_TCP);
 
-    /* ④ Registrarse como publicador */
-    if (send(sock_fd, "PUB\n", 4, 0) < 0) { perror("send registro"); return EXIT_FAILURE; }
-    printf("[PUBLISHER TCP] Registrado como publicador — tema: '%s'\n", topic);
+    if (send(fd_socket, "PUB\n", 4, 0) < 0) { perror("send registro"); return EXIT_FAILURE; }
+    printf("[PUBLISHER TCP] Registrado como publicador — tema: '%s'\n", tema);
 
-    /* ─── Eventos del partido ──────────────────────────────── */
-    /*
-     * Cada evento incluye número de secuencia para que, en las capturas
-     * de Wireshark, podamos verificar el orden de llegada.
-     */
-    const char *events[] = {
+    const char *eventos[] = {
         "[SEQ:01] Inicio del partido",
         "[SEQ:02] Gol de Colombia al minuto 12 — 1-0",
         "[SEQ:03] Falta cometida por jugador 7 de Brasil",
@@ -94,38 +55,27 @@ int main(int argc, char *argv[]) {
         "[SEQ:11] Gol de Colombia al minuto 89 — 3-1",
         "[SEQ:12] Fin del partido: Colombia 3 - Brasil 1"
     };
-    int num_events = (int)(sizeof(events) / sizeof(events[0]));
+    int total_eventos = (int)(sizeof(eventos) / sizeof(eventos[0]));
 
-    /* ⑤ Enviar eventos uno a uno */
-    char buffer[BUFFER_SIZE];
-    for (int i = 0; i < num_events; i++) {
-        /*
-         * Formato: "MSG|tema|contenido\n"
-         * El broker dividirá el mensaje usando el separador '|'.
-         */
-        int len = snprintf(buffer, sizeof(buffer), "MSG|%s|%s\n", topic, events[i]);
-        if (len < 0 || len >= (int)sizeof(buffer)) {
+    char buffer[TAM_BUFFER];
+    for (int i = 0; i < total_eventos; i++) {
+        int largo = snprintf(buffer, sizeof(buffer), "MSG|%s|%s\n", tema, eventos[i]);
+        if (largo < 0 || largo >= (int)sizeof(buffer)) {
             fprintf(stderr, "Mensaje demasiado largo, omitido.\n");
             continue;
         }
 
-        int sent = send(sock_fd, buffer, (size_t)len, 0);
-        if (sent < 0) {
+        int enviado = send(fd_socket, buffer, (size_t)largo, 0);
+        if (enviado < 0) {
             perror("send mensaje");
             break;
         }
 
-        printf("[PUBLISHER] Enviado (%d/%d): %s\n", i + 1, num_events, events[i]);
-
-        /* Esperar 1 segundo entre mensajes para simular tiempo real */
+        printf("[PUBLISHER] Enviado (%d/%d): %s\n", i + 1, total_eventos, eventos[i]);
         sleep(1);
     }
 
-    /* ⑥ Cerrar conexión
-     *   TCP enviará FIN → ACK → FIN → ACK (4-way teardown).
-     *   También visible en Wireshark.
-     */
-    close(sock_fd);
+    close(fd_socket);
     printf("[PUBLISHER TCP] Desconectado del broker.\n");
     return 0;
 }
